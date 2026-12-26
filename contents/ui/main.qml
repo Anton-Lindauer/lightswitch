@@ -19,21 +19,18 @@ PlasmoidItem {
 
     readonly property string toggleCmd: "qdbus6 org.kde.kglobalaccel /component/kwin invokeShortcut 'Toggle Night Color'; " + "sleep 0.3; " + readCmd
 
-    readonly property string stateText: isPaused ? "Night Light: OFF" : "Night Light: ON"
+    readonly property string stateText: !isAvailable ? "Not available" : (isPaused ? "Night Light: OFF" : "Night Light: ON")
 
-    property bool skipStartup: false
+    property string availabilityCmd: "kreadconfig6 --file kwinrc --group NightColor --key Active --default false"
+
+    property bool isAvailable: true
 
     onIsPausedChanged: {
-        if (startupDone)
-            Plasmoid.configuration.lastPaused = isPaused
+    if (startupDone && isAvailable)
+        Plasmoid.configuration.lastPaused = isPaused
     }
 
     function applyStartup() {
-// Prevent the loading of the stored state, if the user changes it before the widget
-        if (root.skipStartup) {
-            startupDone = true
-            return
-        }
 
         const mode = Plasmoid.configuration.startConfig
 
@@ -56,6 +53,10 @@ PlasmoidItem {
         shell.connectSource(toggleCmd)
     }
 
+    function refreshStateText() {
+        shell.connectSource(availabilityCmd)
+    }
+
     P5Support.DataSource {
         id: shell
         engine: "executable"
@@ -64,11 +65,18 @@ PlasmoidItem {
         onNewData: (source, data) => {
             disconnectSource(source)
             const out = String(data["stdout"]).trim()
-            if (out === "true" || out === "false") {
+
+            if(out !== "true" && out !== "false") {
+                console.log("Unexpected output:", out, "stderr:", data["stderr"])
+                return
+            }
+
+            if (source === root.availabilityCmd) {
+                root.isAvailable = (out === "true")
+
+            }else {
                 root.isPaused = (out === "true")
                 root.stateKnown = true
-            } else {
-                console.log("Unexpected output:", out, "stderr:", data["stderr"])
             }
         }
     }
@@ -81,9 +89,11 @@ PlasmoidItem {
         triggeredOnStart: true
 // Load the starting config from the last session
         onTriggered: {
+// Also prevents the loading of the stored state, if the user changes it before the widget
             if (root.stateKnown && !root.startupDone)
                 root.applyStartup()
 
+            root.refreshStateText()
             shell.connectSource(root.readCmd)
         }
     }
@@ -93,8 +103,9 @@ PlasmoidItem {
         Layout.minimumHeight: label.implicitHeight
 
         onClicked: {
-            root.skipStartup = true
-            shell.connectSource(root.toggleCmd)
+            root.startupDone = true
+            if (root.isAvailable)
+                shell.connectSource(root.toggleCmd)
         }
 
         PlasmaComponents.Label {
