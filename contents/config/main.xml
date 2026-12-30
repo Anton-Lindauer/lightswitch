@@ -12,4 +12,10 @@
             <default>false</default>
         </entry>
     </group>
+
+    <group name="Appearance">
+        <entry name="compactIconSize" type="Int">
+            <default>32</default>
+        </entry>
+    </group>
 </kcfg>

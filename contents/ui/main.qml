@@ -19,7 +19,10 @@ PlasmoidItem {
 
     readonly property string toggleCmd: "qdbus6 org.kde.kglobalaccel /component/kwin invokeShortcut 'Toggle Night Color'; " + "sleep 0.3; " + readCmd
 
+// stateText isn't used in the compact view anymore and will soon be moved to the tooltip
     readonly property string stateText: !isAvailable ? "Not available" : (isPaused ? "Night Light: OFF" : "Night Light: ON")
+
+    readonly property string stateIcon: !isAvailable ? "kt-pause" : (isPaused ? "weather-clear-symbolic" : "weather-clear-night-symbolic.svg")
 
     property string availabilityCmd: "kreadconfig6 --file kwinrc --group NightColor --key Active --default false"
 
@@ -108,11 +111,13 @@ PlasmoidItem {
                 shell.connectSource(root.toggleCmd)
         }
 
-        PlasmaComponents.Label {
-            id: label
+        Kirigami.Icon {
             anchors.centerIn: parent
-            text: root.stateText
+            width: Plasmoid.configuration.compactIconSize
+            height: width
+            source: root.stateIcon
         }
+
     }
 
     fullRepresentation: Item {

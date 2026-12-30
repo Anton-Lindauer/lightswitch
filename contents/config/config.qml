@@ -7,4 +7,10 @@ ConfigModel {
         icon: "configure"
         source: "configGeneral.qml"
     }
+
+    ConfigCategory {
+        name: "Appearance"
+        icon: "preferences-desktop-theme"
+        source: "configAppearance.qml"
+    }
 }
