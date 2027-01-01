@@ -2,39 +2,43 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.components as PlasmaComponents
-import org.kde.plasma.plasma5support as P5Support
+import org.kde.plasma.workspace.dbus as DBus
 import org.kde.kirigami as Kirigami
 
 PlasmoidItem {
     id: root
 
-// true = deactivated, false = activated
-    property bool isPaused: false
+    toolTipSubText: stateText
 
-    property bool stateKnown: false
+// true = deactivated, false = activated
+    readonly property bool isPaused: nightLightProps.properties.inhibited === true
+
+    readonly property bool isAvailable: nightLightProps.properties.available !== false
+                                        && nightLightProps.properties.enabled !== false
+
+    readonly property bool stateKnown: nightLightProps.properties.inhibited !== undefined
+    readonly property bool servicesReady: kwinWatcher.registered && accelWatcher.registered
+
     property bool startupDone: false
     property int startupAttempts: 0
 
-    readonly property string readCmd: "qdbus6 org.kde.KWin /org/kde/KWin/NightLight org.kde.KWin.NightLight.inhibited"
+// stateText isn't used in the compact view representation, only in the full representation as a placeholder; 
+// will be replaced by toolTipSubText
+    readonly property string stateText: !isAvailable ? "Night light is not available. Go to settings > night light and set it to always on." : (isPaused ? "Night light is disabled. Click to enable it." : "Night light is enabled. Click to disable it.")
 
-    readonly property string toggleCmd: "qdbus6 org.kde.kglobalaccel /component/kwin invokeShortcut 'Toggle Night Color'; " + "sleep 0.3; " + readCmd
-
-// stateText isn't used in the compact view anymore and will soon be moved to the tooltip
-    readonly property string stateText: !isAvailable ? "Not available" : (isPaused ? "Night Light: OFF" : "Night Light: ON")
-
-    readonly property string stateIcon: !isAvailable ? "kt-pause" : (isPaused ? "weather-clear-symbolic" : "weather-clear-night-symbolic.svg")
-
-    property string availabilityCmd: "kreadconfig6 --file kwinrc --group NightColor --key Active --default false"
-
-    property bool isAvailable: true
+    readonly property string stateIcon: !isAvailable ? "kt-pause" : (isPaused ? Qt.resolvedUrl("../images/sun.svg") : Qt.resolvedUrl("../images/moon.svg"))
 
     onIsPausedChanged: {
-    if (startupDone && isAvailable)
-        Plasmoid.configuration.lastPaused = isPaused
+        if (startupDone && isAvailable)
+            Plasmoid.configuration.lastPaused = isPaused
     }
 
-    function applyStartup() {
+    Component.onCompleted: nightLightProps.updateAll()
 
+    function applyStartup() {
+        if (!isAvailable)
+            return
+            
         const mode = Plasmoid.configuration.startConfig
 
 // true = deactivate, false = activate night light
@@ -53,62 +57,79 @@ PlasmoidItem {
         }
 
         startupAttempts++
-        shell.connectSource(toggleCmd)
+        toggleNightLight()
     }
 
-    function refreshStateText() {
-        shell.connectSource(availabilityCmd)
+    function toggleNightLight() {
+        const message = new DBus.dbusMessage({
+            service: "org.kde.kglobalaccel",
+            path: "/component/kwin",
+            iface: "org.kde.kglobalaccel.Component",
+            member: "invokeShortcut",
+            arguments: [new DBus.string("Toggle Night Color")],
+            signature: "(s)"
+        })
+        console.log("signature:", message.signature, "arguments:", message.arguments)
+    
+        DBus.SessionBus.asyncCall(message,
+            () => refreshTimer.restart(),
+            (error) => console.log("Toggle failed:", error.error.message))
     }
 
-    P5Support.DataSource {
-        id: shell
-        engine: "executable"
-        connectedSources: []
+    DBus.Properties {
+        id: nightLightProps
+        busType: DBus.BusType.Session
+        service: "org.kde.KWin"
+        path: "/org/kde/KWin/NightLight"
+        iface: "org.kde.KWin.NightLight"
+    }
 
-        onNewData: (source, data) => {
-            disconnectSource(source)
-            const out = String(data["stdout"]).trim()
-
-            if(out !== "true" && out !== "false") {
-                console.log("Unexpected output:", out, "stderr:", data["stderr"])
-                return
-            }
-
-            if (source === root.availabilityCmd) {
-                root.isAvailable = (out === "true")
-
-            }else {
-                root.isPaused = (out === "true")
-                root.stateKnown = true
-            }
+    DBus.DBusServiceWatcher {
+        id: kwinWatcher
+        busType: DBus.BusType.Session
+        watchedService: "org.kde.KWin"
+        onRegisteredChanged: {
+            if (registered)
+                nightLightProps.updateAll()
         }
     }
 
-// Refreshes the widget every 3s
+    DBus.DBusServiceWatcher {
+        id: accelWatcher
+        busType: DBus.BusType.Session
+        watchedService: "org.kde.kglobalaccel"
+    }
+
+// Reads the state again shortly after a toggle
+    Timer {
+        id: refreshTimer
+        interval: 300
+        onTriggered: nightLightProps.updateAll()
+    }
+
+// Paces the startup attempts and refreshes the state every 3s
     Timer {
         interval: 3000
         repeat: true
         running: true
         triggeredOnStart: true
-// Load the starting config from the last session
         onTriggered: {
 // Also prevents the loading of the stored state, if the user changes it before the widget
-            if (root.stateKnown && !root.startupDone)
+            if (root.stateKnown && root.servicesReady && !root.startupDone)
                 root.applyStartup()
 
-            root.refreshStateText()
-            shell.connectSource(root.readCmd)
+            nightLightProps.updateAll()
         }
     }
 
     compactRepresentation: MouseArea {
-        Layout.minimumWidth: label.implicitWidth
-        Layout.minimumHeight: label.implicitHeight
+        Layout.minimumWidth: Plasmoid.configuration.compactIconSize
+        Layout.minimumHeight: Plasmoid.configuration.compactIconSize
 
         onClicked: {
             root.startupDone = true
             if (root.isAvailable)
-                shell.connectSource(root.toggleCmd)
+                root.toggleNightLight()
         }
 
         Kirigami.Icon {
@@ -116,8 +137,8 @@ PlasmoidItem {
             width: Plasmoid.configuration.compactIconSize
             height: width
             source: root.stateIcon
+            isMask: true
         }
-
     }
 
     fullRepresentation: Item {
